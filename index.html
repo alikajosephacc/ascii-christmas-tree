@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Christmas Tree</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #040705;
+      color: #e8f0e4;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .hud {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(10, 15, 11, 0.58);
+      border: 1px solid rgba(210, 235, 165, 0.14);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      opacity: 0.35;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      z-index: 10;
+    }
+
+    .hud:hover,
+    .hud:focus-within {
+      opacity: 0.96;
+    }
+
+    .hud.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(10px);
+    }
+
+    .hud button {
+      background: transparent;
+      border: 1px solid transparent;
+      color: #cdd9c6;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+      white-space: nowrap;
+    }
+
+    .hud button:hover {
+      background: rgba(198, 232, 104, 0.12);
+      color: #eef9c8;
+    }
+
+    .hud button.active {
+      background: rgba(198, 232, 104, 0.18);
+      border-color: rgba(198, 232, 104, 0.32);
+      color: #eef9c8;
+    }
+
+    .hud .sep {
+      width: 1px;
+      height: 14px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .hint {
+      font-size: 11px;
+      color: rgba(210, 224, 200, 0.55);
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div class="hud" id="hud">
+    <button id="btnRotate" class="active" title="Toggle auto-rotation">Auto Rotate</button>
+    <button id="btnSnow" class="active" title="Toggle snowfall">Snow</button>
+    <button id="btnBloom" class="active" title="Toggle highlight bloom">Glow</button>
+    <div class="sep"></div>
+    <span class="hint">Drag to spin · H to hide</span>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Offscreen glow buffer for luminous highlights, star & golden rings
+      const glowCanvas = document.createElement("canvas");
+      const glowCtx = glowCanvas.getContext("2d");
+
+      const hud = document.getElementById("hud");
+      const btnRotate = document.getElementById("btnRotate");
+      const btnSnow = document.getElementById("btnSnow");
+      const btnBloom = document.getElementById("btnBloom");
+
+      const state = {
+        autoRotate: true,
+        snow: true,
+        bloom: true,
+        rotY: 0.35,
+        pitchBias: 0.0,
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        velX: 0,
+      };
+
+      btnRotate.addEventListener("click", () => {
+        state.autoRotate = !state.autoRotate;
+        btnRotate.classList.toggle("active", state.autoRotate);
+      });
+      btnSnow.addEventListener("click", () => {
+        state.snow = !state.snow;
+        btnSnow.classList.toggle("active", state.snow);
+      });
+      btnBloom.addEventListener("click", () => {
+        state.bloom = !state.bloom;
+        btnBloom.classList.toggle("active", state.bloom);
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "h" || e.key === "H") {
+          hud.classList.toggle("hidden");
+        } else if (e.key === " ") {
+          e.preventDefault();
+          state.autoRotate = !state.autoRotate;
+          btnRotate.classList.toggle("active", state.autoRotate);
+        }
+      });
+
+      canvas.addEventListener("pointerdown", (e) => {
+        state.dragging = true;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+        state.velX = 0;
+        canvas.setPointerCapture(e.pointerId);
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        if (!state.dragging) return;
+        const dx = e.clientX - state.lastX;
+        const dy = e.clientY - state.lastY;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+        state.rotY += dx * 0.008;
+        state.velX = dx * 0.008;
+        state.pitchBias = clamp(state.pitchBias + dy * 0.0025, -0.35, 0.45);
+      });
+      canvas.addEventListener("pointerup", (e) => {
+        state.dragging = false;
+        canvas.releasePointerCapture(e.pointerId);
+      });
+      canvas.addEventListener("pointercancel", () => {
+        state.dragging = false;
+      });
+
+      // ------------------------------------------------------------------
+      // Math Helpers
+      // ------------------------------------------------------------------
+      function clamp(v, a, b) {
+        return v < a ? a : v > b ? b : v;
+      }
+
+      function smoothstep(a, b, x) {
+        const t = clamp((x - a) / (b - a), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function mix(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function lerpRGB(c1, c2, t) {
+        const u = clamp(t, 0, 1);
+        return [
+          Math.round(c1[0] + (c2[0] - c1[0]) * u),
+          Math.round(c1[1] + (c2[1] - c1[1]) * u),
+          Math.round(c1[2] + (c2[2] - c1[2]) * u),
+        ];
+      }
+
+      function hash12(x, y) {
+        const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+        return s - Math.floor(s);
+      }
+
+      // ------------------------------------------------------------------
+      // Tree Geometry (7 Overlapping Tiered Fir Boughs + Trunk)
+      // ------------------------------------------------------------------
+      const GROUND_Y = -0.62;
+      const TRUNK_TOP = 0.34;
+      const TRUNK_RAD = 0.185;
+      const N_TIERS = 7;
+      const TIERS = [];
+
+      for (let i = 0; i < N_TIERS; i++) {
+        const t = i / (N_TIERS - 1);
+        const yBot = 0.24 + i * 0.52;
+        const h = 1.06 * (1.0 - 0.36 * t);
+        const rMax = 1.88 * (1.0 - 0.77 * t);
+        const lobes = Math.round(11 - 5 * t);
+        const phase = i * 1.19;
+        TIERS.push({ yBot, h, rMax, lobes, phase });
+      }
+      const TREE_TOP_Y = TIERS[N_TIERS - 1].yBot + TIERS[N_TIERS - 1].h;
+
+      // Exact continuous bough surface radius (prevents floating artifacts)
+      function tierRadius(tier, u, theta) {
+        const lobe = 0.5 + 0.5 * Math.cos(tier.lobes * theta + tier.phase);
+        const subLobe = 0.5 + 0.5 * Math.sin(tier.lobes * 2.0 * theta - tier.phase * 1.7);
+        const baseProfile = Math.pow(1.0 - u, 0.76) * 0.88 + 0.12 * (1.0 - u);
+        const boughFlare = 1.0 + 0.13 * (lobe - 0.35) * (1.0 - 0.45 * u) + 0.045 * (subLobe - 0.5);
+        return tier.rMax * baseProfile * boughFlare;
+      }
+
+      // Organic pine-needle micro-displacement baked cleanly into radius/normal
+      function needleDetail(px, py, pz) {
+        return (
+          0.55 * Math.sin(px * 8.5 + py * 6.2) * Math.cos(pz * 8.1 - py * 5.4) +
+          0.30 * Math.sin(px * 16.3 - pz * 14.7 + py * 11.1)
+        );
+      }
+
+      // Evaluate SDF in tree-local space
+      function treeSDF(px, py, pz) {
+        const rXZ = Math.hypot(px, pz);
+        const theta = Math.atan2(pz, px);
+
+        let best = 1e9;
+        let bestU = 0.5;
+        let bestTier = 0;
+
+        for (let i = 0; i < N_TIERS; i++) {
+          const tr = TIERS[i];
+          if (py < tr.yBot - 0.28 || py > tr.yBot + tr.h + 0.25) continue;
+
+          const lobe = 0.5 + 0.5 * Math.cos(tr.lobes * theta + tr.phase);
+          const droop = 0.075 * lobe;
+          const yBotEff = tr.yBot - droop;
+          const hEff = tr.h + droop;
+          const u = clamp((py - yBotEff) / hEff, 0, 1);
+
+          const rTarget = tierRadius(tr, u, theta);
+          const dRad = rXZ - rTarget;
+          const dVert = Math.max(yBotEff - py, py - (tr.yBot + tr.h));
+          let d = Math.hypot(Math.max(dRad, 0), Math.max(dVert, 0)) + Math.min(Math.max(dRad, dVert), 0) - 0.045;
+          d *= 0.58;
+
+          if (d < best) {
+            best = d;
+            bestU = u;
+            bestTier = i;
+          }
+        }
+
+        // Subtle needle roughness clamped strictly near surface so no stray blobs appear
+        if (best < 0.14) {
+          const detail = needleDetail(px, py, pz);
+          best -= 0.022 * detail * (1.0 - smoothstep(0.0, 0.14, Math.max(best, 0)));
+        }
+
+        // Trunk cylinder with subtle bark ridges
+        const bark = 0.012 * Math.sin(theta * 14.0 + py * 3.0);
+        const dTrunkRad = rXZ - (TRUNK_RAD + bark);
+        const dTrunkVert = Math.max(GROUND_Y - py, py - TRUNK_TOP);
+        const dTrunk =
+          Math.hypot(Math.max(dTrunkRad, 0), Math.max(dTrunkVert, 0)) +
+          Math.min(Math.max(dTrunkRad, dTrunkVert), 0);
+
+        // Soft 3D snowbank mound around the base of the trunk
+        let dSnow = 1e9;
+        if (rXZ < 1.95 && py < GROUND_Y + 0.40) {
+          const moundShape =
+            Math.max(0, 1.0 - Math.pow(rXZ / 1.82, 2)) *
+            (0.82 + 0.12 * Math.sin(theta * 3.0 + 0.8) + 0.08 * Math.cos(theta * 6.0 - 1.1));
+          const snowH = GROUND_Y + 0.28 * moundShape;
+          const dSnowVert = py - snowH;
+          const dSnowRad = rXZ - 1.78;
+          dSnow = Math.max(dSnowVert, dSnowRad) * 0.72;
+        }
+
+        let dMin = best;
+        let isTrunk = false;
+        let isSnow = false;
+        if (dTrunk < dMin) {
+          dMin = dTrunk;
+          isTrunk = true;
+        }
+        if (dSnow < dMin) {
+          dMin = dSnow;
+          isTrunk = false;
+          isSnow = true;
+        }
+        return {
+          d: dMin,
+          isTrunk,
+          isSnow,
+          u: bestU,
+          tier: bestTier,
+        };
+      }
+
+      function calcNormal(px, py, pz) {
+        const e = 0.016;
+        const dx = treeSDF(px + e, py, pz).d - treeSDF(px - e, py, pz).d;
+        const dy = treeSDF(px, py + e, pz).d - treeSDF(px, py - e, pz).d;
+        const dz = treeSDF(px, py, pz + e).d - treeSDF(px, py, pz - e).d;
+        const len = Math.hypot(dx, dy, dz) || 1e-6;
+        return [dx / len, dy / len, dz / len];
+      }
+
+      // Soft self-shadow march toward light direction (in tree-local space)
+      function calcShadow(ox, oy, oz, lx, ly, lz) {
+        let res = 1.0;
+        let t = 0.06;
+        for (let i = 0; i < 10; i++) {
+          const h = treeSDF(ox + lx * t, oy + ly * t, oz + lz * t).d;
+          if (h < 0.006) return 0.08;
+          res = Math.min(res, (5.5 * h) / t);
+          t += clamp(h, 0.04, 0.22);
+          if (t > 1.8) break;
+        }
+        return clamp(res, 0.08, 1.0);
+      }
+
+      // ------------------------------------------------------------------
+      // Ground Snowdrift Heightfield & Normals (Realistic Highlighted Snow)
+      // ------------------------------------------------------------------
+      function groundSnowHeight(gx, gz) {
+        const r = Math.hypot(gx, gz);
+        const baseMound = 0.27 * Math.exp(-(r * r) / 2.2);
+        const dunes =
+          0.12 * Math.sin(gx * 1.25 + gz * 0.85) * Math.cos(gz * 1.15 - gx * 0.65) +
+          0.055 * Math.sin(gx * 2.6 - gz * 2.1 + 1.1) +
+          0.025 * Math.cos(gx * 5.0 + gz * 4.4);
+        const edgeFade = 1.0 - smoothstep(3.7, 5.6, r);
+        return baseMound + (dunes + 0.11) * edgeFade;
+      }
+
+      function groundSnowNormal(gx, gz) {
+        const e = 0.075;
+        const hx = groundSnowHeight(gx + e, gz) - groundSnowHeight(gx - e, gz);
+        const hz = groundSnowHeight(gx, gz + e) - groundSnowHeight(gx, gz - e);
+        const nx = -hx / (2 * e);
+        const ny = 1.0;
+        const nz = -hz / (2 * e);
+        const len = Math.hypot(nx, ny, nz) || 1;
+        return [nx / len, ny / len, nz / len];
+      }
+
+      // ------------------------------------------------------------------
+      // Small Red Balls Hanging from Tree, Wrapped Lights & Star
+      // ------------------------------------------------------------------
+      const ornaments = [];
+      for (let i = 0; i < N_TIERS; i++) {
+        const tr = TIERS[i];
+        const count = Math.max(5, Math.round(20 - i * 2.2));
+        for (let j = 0; j < count; j++) {
+          // Align near outer bough tips so small red balls visibly hang from branches
+          const lobeIdx = (j * 1.6180339) % tr.lobes;
+          const theta = ((lobeIdx * Math.PI * 2) / tr.lobes) - (tr.phase / tr.lobes) + (hash12(i, j) - 0.5) * 0.22;
+          const u = 0.03 + 0.26 * hash12(j + 13, i + 5);
+          const lobe = 0.5 + 0.5 * Math.cos(tr.lobes * theta + tr.phase);
+          const droop = 0.075 * lobe;
+          const branchY = tr.yBot - droop + u * (tr.h + droop);
+          const r = tierRadius(tr, u, theta) * 1.038;
+          ornaments.push({
+            x: r * Math.cos(theta),
+            y: branchY - 0.065,
+            z: r * Math.sin(theta),
+            glyph: j % 2 === 0 ? "●" : "•",
+            phase: i * 0.7 + j * 1.1,
+          });
+        }
+      }
+
+      function maxOuterRadiusAt(py, theta) {
+        let maxR = 0.08;
+        for (let i = 0; i < N_TIERS; i++) {
+          const tr = TIERS[i];
+          const lobe = 0.5 + 0.5 * Math.cos(tr.lobes * theta + tr.phase);
+          const droop = 0.075 * lobe;
+          const yBotEff = tr.yBot - droop;
+          const yTop = tr.yBot + tr.h;
+          if (py >= yBotEff && py <= yTop) {
+            const u = clamp((py - yBotEff) / (tr.h + droop), 0, 1);
+            const r = tierRadius(tr, u, theta);
+            if (r > maxR) maxR = r;
+          }
+        }
+        return maxR;
+      }
+
+      // Small warm string lights wrapped in a continuous 3D spiral around the tree
+      const fairyLights = [];
+      const LIGHT_COUNT = 165;
+      const LIGHT_GLYPHS = ["·", "*", "✦", "·", "+", "*"];
+      const WRAP_TURNS = 6.2;
+      const yWrapMin = 0.30;
+      const yWrapMax = TREE_TOP_Y - 0.16;
+      for (let i = 0; i < LIGHT_COUNT; i++) {
+        const s = i / (LIGHT_COUNT - 1);
+        // Uniform 3D arc-length spacing from wide base to narrow peak
+        const yNorm = 1.0 - Math.sqrt(1.0 - 0.96 * s);
+        const theta = yNorm * Math.PI * 2 * WRAP_TURNS;
+        // Subtle natural swag/drape between branch lobes
+        const swag = 0.03 * Math.sin(theta * 5.0);
+        const py = yWrapMin + yNorm * (yWrapMax - yWrapMin) - swag;
+        const r = maxOuterRadiusAt(py, theta) * 1.028;
+        fairyLights.push({
+          x: r * Math.cos(theta),
+          y: py,
+          z: r * Math.sin(theta),
+          theta,
+          glyph: LIGHT_GLYPHS[i % LIGHT_GLYPHS.length],
+          phase: i * 0.28,
+          speed: 1.7 + (i % 4) * 0.35,
+        });
+      }
+
+      // ------------------------------------------------------------------
+      // Background Snow & Distant Stars
+      // ------------------------------------------------------------------
+      const snowFlakes = [];
+      for (let i = 0; i < 320; i++) {
+        snowFlakes.push({
+          x: Math.random(),
+          y: Math.random(),
+          r: 0.7 + Math.random() * 2.1,
+          speedY: 0.019 + Math.random() * 0.040,
+          driftX: (Math.random() - 0.5) * 0.014,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.20 + Math.random() * 0.65,
+          isCross: i % 5 === 0,
+        });
+      }
+
+      // ------------------------------------------------------------------
+      // Shading Color Palette (Matching Realistic Highlights & Shadows)
+      // ------------------------------------------------------------------
+      const RAMP = " .:-=+*#%@";
+      const PALETTE = [
+        { t: 0.0, c: [6, 15, 7] },       // deepest crease shadow
+        { t: 0.18, c: [14, 38, 14] },    // dark pine shadow (right side)
+        { t: 0.38, c: [38, 92, 26] },    // rich forest midtone
+        { t: 0.62, c: [108, 174, 48] },  // vibrant sunlit leaf green
+        { t: 0.84, c: [194, 232, 102] }, // luminous chartreuse highlight
+        { t: 1.08, c: [240, 252, 176] }, // peak specular rim highlight
+      ];
+
+      function sampleFoliageColor(val) {
+        if (val <= PALETTE[0].t) return PALETTE[0].c;
+        for (let i = 0; i < PALETTE.length - 1; i++) {
+          const a = PALETTE[i];
+          const b = PALETTE[i + 1];
+          if (val <= b.t) {
+            return lerpRGB(a.c, b.c, (val - a.t) / (b.t - a.t));
+          }
+        }
+        return PALETTE[PALETTE.length - 1].c;
+      }
+
+      // ------------------------------------------------------------------
+      // Layout & Buffers
+      // ------------------------------------------------------------------
+      let width = 0;
+      let height = 0;
+      let dpr = 1;
+      let cols = 0;
+      let rows = 0;
+      let cellW = 7;
+      let cellH = 11;
+      let offsetX = 0;
+      let offsetY = 0;
+      let zBuffer = new Float32Array(0);
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+
+        // Downscaled glow canvas for fast soft bloom
+        glowCanvas.width = Math.max(1, Math.floor(width * 0.25));
+        glowCanvas.height = Math.max(1, Math.floor(height * 0.25));
+
+        cellH = clamp(Math.floor(height / 86), 7, 13);
+        cellW = Math.max(4, Math.round(cellH * 0.58));
+        cols = Math.floor(width / cellW);
+        rows = Math.floor(height / cellH);
+        offsetX = (width - cols * cellW) * 0.5;
+        offsetY = (height - rows * cellH) * 0.5;
+        zBuffer = new Float32Array(cols * rows);
+      }
+
+      window.addEventListener("resize", resize);
+      resize();
+
+      // Key light in camera/world space (front-left-above)
+      const L_WORLD = (() => {
+        const lx = -0.82;
+        const ly = 0.38;
+        const lz = 0.43;
+        const l = Math.hypot(lx, ly, lz);
+        return [lx / l, ly / l, lz / l];
+      })();
+
+      // ------------------------------------------------------------------
+      // Main Render Loop
+      // ------------------------------------------------------------------
+      let lastTime = performance.now();
+      let elapsed = 0;
+
+      function render(now) {
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        elapsed += dt;
+
+        if (!state.dragging) {
+          if (state.autoRotate) {
+            state.rotY += dt * 0.28;
+          } else if (Math.abs(state.velX) > 0.0002) {
+            state.rotY += state.velX;
+            state.velX *= 0.92;
+          }
+        }
+
+        const cosR = Math.cos(state.rotY);
+        const sinR = Math.sin(state.rotY);
+
+        // Rotate primary key light into tree-local space (inverse of rotY)
+        const lxLoc = L_WORLD[0] * cosR + L_WORLD[2] * sinR;
+        const lyLoc = L_WORLD[1];
+        const lzLoc = -L_WORLD[0] * sinR + L_WORLD[2] * cosR;
+
+        // Orbiting warm spotlight for rotating light effect across tree & snow
+        const rotLightAngle = elapsed * 0.85;
+        const lrxRaw = Math.cos(rotLightAngle);
+        const lryRaw = 0.28;
+        const lrzRaw = Math.sin(rotLightAngle);
+        const lrLen = Math.hypot(lrxRaw, lryRaw, lrzRaw);
+        const lrxW = lrxRaw / lrLen;
+        const lryW = lryRaw / lrLen;
+        const lrzW = lrzRaw / lrLen;
+        const lrxLoc = lrxW * cosR + lrzW * sinR;
+        const lryLoc = lryW;
+        const lrzLoc = -lrxW * sinR + lrzW * cosR;
+
+        // Camera setup (looking slightly down at tree center)
+        const camY = 1.62 + state.pitchBias * 1.8;
+        const camZ = 7.7;
+        const targetY = 1.38;
+        const fy = targetY - camY;
+        const fz = -camZ;
+        const fl = Math.hypot(fy, fz);
+        const fwdY = fy / fl;
+        const fwdZ = fz / fl;
+        // Right is (1, 0, 0), Up = Right x Fwd = (0, -fwdZ, fwdY)
+        const upY = -fwdZ;
+        const upZ = fwdY;
+
+        const fov = 0.43;
+        const aspect = width / Math.max(height, 1);
+
+        // 1. Background sky gradient
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const bgGrad = ctx.createRadialGradient(
+          width * 0.48,
+          height * 0.48,
+          20,
+          width * 0.5,
+          height * 0.5,
+          Math.max(width, height) * 0.72
+        );
+        bgGrad.addColorStop(0, "#0b120c");
+        bgGrad.addColorStop(0.55, "#060907");
+        bgGrad.addColorStop(1, "#030404");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        if (state.bloom) {
+          glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
+        }
+
+        // 2. Soft drifting snow & night stars
+        if (state.snow) {
+          for (let i = 0; i < snowFlakes.length; i++) {
+            const sf = snowFlakes[i];
+            sf.y += sf.speedY * dt;
+            sf.x += (sf.driftX + Math.sin(elapsed * 0.8 + sf.phase) * 0.006) * dt;
+            if (sf.y > 1.02) {
+              sf.y = -0.02;
+              sf.x = Math.random();
+            }
+            if (sf.x < -0.02) sf.x = 1.02;
+            if (sf.x > 1.02) sf.x = -0.02;
+
+            const sx = sf.x * width;
+            const sy = sf.y * height;
+            const twinkle = 0.65 + 0.35 * Math.sin(elapsed * 2.1 + sf.phase);
+            const alpha = sf.alpha * twinkle;
+
+            if (sf.isCross) {
+              ctx.fillStyle = `rgba(235, 244, 240, ${alpha.toFixed(3)})`;
+              ctx.fillRect(sx - sf.r * 0.5, sy - sf.r * 0.5, sf.r, sf.r);
+              ctx.fillStyle = `rgba(220, 235, 228, ${(alpha * 0.22).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(sx, sy, sf.r * 2.3, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              ctx.fillStyle = `rgba(225, 236, 228, ${(alpha * 0.65).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(sx, sy, sf.r * 0.75, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        // 3. Prepare ASCII Font
+        ctx.font = `600 ${cellH}px "JetBrains Mono", "SF Mono", "Fira Code", Menlo, Monaco, Consolas, monospace`;
+        ctx.textBaseline = "top";
+        ctx.textAlign = "left";
+
+        if (state.bloom) {
+          glowCtx.setTransform(glowCanvas.width / width, 0, 0, glowCanvas.height / height, 0, 0);
+          glowCtx.font = ctx.font;
+          glowCtx.textBaseline = "top";
+          glowCtx.textAlign = "left";
+        }
+
+        zBuffer.fill(9999.0);
+
+        // Bounding screen window for tree raymarch (huge speedup, adapts to pitchBias)
+        const treeMaxNDCX = (2.3 / (camZ - 2.2)) / (fov * aspect);
+        const minCol = Math.max(0, Math.floor((0.5 - treeMaxNDCX * 0.55) * cols));
+        const maxCol = Math.min(cols - 1, Math.ceil((0.5 + treeMaxNDCX * 0.55) * cols));
+
+        // 4. Per-Cell Raymarch (Tree + Trunk) & Ground Rings Intersection
+        for (let row = 0; row < rows; row++) {
+          const ndcY = (1.0 - (2.0 * (row + 0.5)) / rows) * fov;
+          const pyScreen = offsetY + row * cellH;
+
+          for (let col = 0; col < cols; col++) {
+            const ndcX = ((2.0 * (col + 0.5)) / cols - 1.0) * fov * aspect;
+            const pxScreen = offsetX + col * cellW;
+
+            // Camera ray in world space
+            const rwx = ndcX;
+            const rwy = fwdY + ndcY * upY;
+            const rwz = fwdZ + ndcY * upZ;
+            const rLen = Math.hypot(rwx, rwy, rwz);
+            const rxW = rwx / rLen;
+            const ryW = rwy / rLen;
+            const rzW = rwz / rLen;
+
+            let hitTree = false;
+            let hitT = 9999.0;
+            let hitPos = null;
+            let hitMeta = null;
+
+            // Only raymarch tree inside bounding column region
+            if (col >= minCol && col <= maxCol) {
+              // Transform ray into tree-local space via R(-rotY)
+              const camXLoc = camZ * sinR;
+              const camZLoc = camZ * cosR;
+              const rxLoc = rxW * cosR + rzW * sinR;
+              const rzLoc = -rxW * sinR + rzW * cosR;
+
+              // Analytical bounding-cylinder ray intersection (radius 2.25)
+              const cylA = rxLoc * rxLoc + rzLoc * rzLoc;
+              const cylB = camXLoc * rxLoc + camZLoc * rzLoc;
+              const cylC = camXLoc * camXLoc + camZLoc * camZLoc - 5.0625;
+              const cylDisc = cylB * cylB - cylA * cylC;
+
+              if (cylDisc > 0 && cylA > 1e-6) {
+                const sqrtD = Math.sqrt(cylDisc);
+                let t = Math.max((-cylB - sqrtD) / cylA, 0.5);
+                const tMax = Math.min((-cylB + sqrtD) / cylA, 12.0);
+
+                for (let step = 0; step < 34 && t <= tMax; step++) {
+                  const px = camXLoc + rxLoc * t;
+                  const py = camY + ryW * t;
+                  const pz = camZLoc + rzLoc * t;
+
+                  if (py < GROUND_Y - 0.12 || py > TREE_TOP_Y + 0.35) break;
+
+                  const sdf = treeSDF(px, py, pz);
+                  if (sdf.d < 0.011) {
+                    hitTree = true;
+                    hitT = t;
+                    hitPos = [px, py, pz];
+                    hitMeta = sdf;
+                    break;
+                  }
+                  t += Math.max(sdf.d, 0.014);
+                }
+              }
+
+              if (hitTree) {
+                zBuffer[row * cols + col] = hitT;
+                const [px, py, pz] = hitPos;
+                const [nx, ny, nz] = calcNormal(px, py, pz);
+
+                // View vector toward camera in local space
+                const vx = -rxLoc;
+                const vy = -ryW;
+                const vz = -rzLoc;
+
+                if (hitMeta.isTrunk) {
+                  const ndotl = Math.max(0, nx * lxLoc + ny * lyLoc + nz * lzLoc);
+                  const barkGrain = 0.85 + 0.15 * Math.sin(py * 22 + Math.atan2(pz, px) * 10);
+                  const shade = clamp((0.12 + 0.85 * ndotl) * barkGrain, 0, 1);
+                  const trkChars = " .:|I#";
+                  const ch = trkChars[Math.min(trkChars.length - 1, Math.floor(shade * trkChars.length))];
+                  const rgb = lerpRGB([18, 12, 9], [116, 80, 52], shade);
+                  ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+                  ctx.fillText(ch, pxScreen, pyScreen);
+                } else if (hitMeta.isSnow) {
+                  const ndotlRaw = nx * lxLoc + ny * lyLoc + nz * lzLoc;
+                  const ndotl = Math.max(0, (ndotlRaw + 0.30) / 1.30);
+                  const rotSnow = Math.max(0, nx * lrxLoc + ny * lryLoc + nz * lrzLoc);
+                  let hx = lxLoc + vx;
+                  let hy = lyLoc + vy;
+                  let hz = lzLoc + vz;
+                  const hl = Math.hypot(hx, hy, hz) || 1;
+                  hx /= hl; hy /= hl; hz /= hl;
+                  const spec = Math.pow(Math.max(0, nx * hx + ny * hy + nz * hz), 16.0) * 0.55;
+                  const sparkle = 0.90 + 0.10 * Math.sin(px * 19.0 + pz * 17.0);
+                  const shade = clamp((0.20 + 0.70 * ndotl + 0.18 * rotSnow + spec) * sparkle, 0, 1.15);
+                  const snowChars = " .:-~*+#";
+                  const ch = snowChars[Math.min(snowChars.length - 1, Math.floor(clamp(shade, 0, 1) * snowChars.length))];
+                  let rgb = lerpRGB([74, 98, 114], [248, 253, 252], clamp(shade, 0, 1));
+                  if (rotSnow > 0.35) {
+                    rgb = lerpRGB(rgb, [255, 245, 200], (rotSnow - 0.35) * 0.28);
+                  }
+                  ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+                  ctx.fillText(ch, pxScreen, pyScreen);
+                } else {
+                  const ndotlRaw = nx * lxLoc + ny * lyLoc + nz * lzLoc;
+                  const ndotlStrict = Math.max(0, ndotlRaw);
+                  // Wrapped pine-needle translucency keeps sunlit lower bough tips bright
+                  const ndotl = Math.max(0, (ndotlRaw + 0.22) / 1.22);
+                  const shadow = ndotl > 0.03 ? calcShadow(px + nx * 0.03, py + ny * 0.03, pz + nz * 0.03, lxLoc, lyLoc, lzLoc) : 0.1;
+
+                  // Tier overhang ambient occlusion (bright outer ridge, dark tucked crease)
+                  const ao = 0.34 + 0.66 * Math.pow(1.0 - hitMeta.u, 0.65);
+
+                  // Specular pine sheen
+                  let hx = lxLoc + vx;
+                  let hy = lyLoc + vy;
+                  let hz = lzLoc + vz;
+                  const hl = Math.hypot(hx, hy, hz) || 1;
+                  hx /= hl; hy /= hl; hz /= hl;
+                  const ndoth = Math.max(0, nx * hx + ny * hy + nz * hz);
+                  const spec = Math.pow(ndoth, 12.0) * shadow * (0.35 + 0.65 * ndotlStrict) * 0.72;
+
+                  // Left-edge Fresnel rim highlight
+                  const ndotv = Math.max(0, nx * vx + ny * vy + nz * vz);
+                  const leftRim = Math.pow(1.0 - ndotv, 2.2) * smoothstep(-0.15, 0.7, nx * lxLoc + nz * lzLoc) * 0.48;
+
+                  // Orbiting warm spotlight sweeping across branches
+                  const rotSweep = Math.pow(Math.max(0, nx * lrxLoc + ny * lryLoc + nz * lrzLoc), 2.2) * ao * 0.32;
+
+                  // Cool ambient rim on dark right shadow side so silhouette stays readable
+                  const darkRim = Math.pow(1.0 - ndotv, 2.6) * 0.09;
+
+                  const lum = clamp(0.08 + 0.80 * ndotl * (0.28 + 0.72 * shadow) * ao + spec + leftRim + rotSweep + darkRim, 0, 1.15);
+
+                  // Subtle warm golden floor bounce onto lowest tier undersides
+                  const floorBounce =
+                    py < 0.78 ? smoothstep(0.78, 0.15, py) * clamp(-ny * 0.6 + 0.4, 0, 1) * 0.18 : 0;
+
+                  let rgb = sampleFoliageColor(lum);
+                  if (rotSweep > 0.08) {
+                    rgb = lerpRGB(rgb, [238, 226, 130], clamp(rotSweep * 0.9, 0, 0.35));
+                  }
+                  if (floorBounce > 0.01) {
+                    rgb = lerpRGB(rgb, [215, 196, 108], floorBounce);
+                  }
+
+                  const charIdx = Math.min(RAMP.length - 1, Math.max(1, Math.floor(clamp(lum, 0, 1) * RAMP.length)));
+                  const ch = RAMP[charIdx];
+
+                  const colStr = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+                  ctx.fillStyle = colStr;
+                  ctx.fillText(ch, pxScreen, pyScreen);
+                }
+              }
+            }
+
+            // 5. Realistic Rolling Snowdrifts with Highlights & Rotating Light Rings (World Space Plane y = GROUND_Y)
+            if (!hitTree && ryW < -0.002) {
+              const tg = (GROUND_Y - camY) / ryW;
+              if (tg > 0 && tg < 22.0) {
+                const gx = rxW * tg;
+                const gz = camZ + rzW * tg;
+                const gr = Math.hypot(gx, gz);
+
+                if (gr > 0.19 && gr < 5.5) {
+                  zBuffer[row * cols + col] = tg;
+                  const phi = Math.atan2(gz, gx);
+
+                  // 3D snowdrift heightfield normal + directional & rotating highlights
+                  const [snx, sny, snz] = groundSnowNormal(gx, gz);
+                  const sndotl = Math.max(0, (snx * L_WORLD[0] + sny * L_WORLD[1] + snz * L_WORLD[2] + 0.18) / 1.18);
+                  const rotGround = Math.max(0, snx * lrxW + sny * lryW + snz * lrzW);
+                  const beamSweep = Math.pow(0.5 + 0.5 * Math.cos(phi - rotLightAngle), 4.0) * (1.0 - smoothstep(2.0, 4.4, gr));
+
+                  let shx = L_WORLD[0] - rxW;
+                  let shy = L_WORLD[1] - ryW;
+                  let shz = L_WORLD[2] - rzW;
+                  const shl = Math.hypot(shx, shy, shz) || 1;
+                  shx /= shl; shy /= shl; shz /= shl;
+                  const snowSpec = Math.pow(Math.max(0, snx * shx + sny * shy + snz * shz), 16.0) * 0.72;
+
+                  // Subtle tree shadow cast onto snow toward right-back (+x, -z)
+                  const shadowDir = gx * 0.85 - gz * 0.45;
+                  let shadowFactor = 1.0;
+                  if (shadowDir > 0.05) {
+                    const perpDist = Math.abs(gx * 0.45 + gz * 0.85);
+                    const shCone = smoothstep(0.05, 0.45, shadowDir) * (1.0 - smoothstep(0.35, 1.55, perpDist)) * (1.0 - smoothstep(1.3, 3.6, gr));
+                    shadowFactor = 1.0 - 0.60 * shCone;
+                  }
+
+                  const driftFade = 1.0 - smoothstep(3.6, 5.5, gr);
+                  const crystalGlint =
+                    hash12(Math.floor(gx * 16.0), Math.floor(gz * 16.0)) > 0.94 && sndotl > 0.42
+                      ? 0.25
+                      : 0;
+                  const snowLum = clamp(
+                    (0.18 + 0.70 * sndotl * shadowFactor + 0.22 * rotGround * beamSweep + snowSpec * shadowFactor + crystalGlint) * driftFade,
+                    0,
+                    1.15
+                  );
+
+                  // Rotating golden concentric light rings sweeping across the snow
+                  const ringWave = Math.sin(gr * 13.8 - 0.6);
+                  const swirl = 0.5 + 0.5 * Math.sin(phi * 3.0 - gr * 1.9 - elapsed * 1.25);
+                  const arcBreak = 0.5 + 0.5 * Math.cos(phi * 9.0 + gr * 2.8 - elapsed * 0.65);
+                  const radialFade =
+                    smoothstep(0.65, 1.15, gr) * (1.0 - smoothstep(2.45, 3.75, gr));
+                  const ringGlow = clamp(
+                    ringWave * (0.35 + 0.65 * swirl) * (0.4 + 0.6 * arcBreak) * (0.75 + 0.55 * beamSweep) * radialFade * shadowFactor,
+                    0,
+                    1
+                  );
+
+                  if (snowLum > 0.08 || ringGlow > 0.14) {
+                    let snowRGB = lerpRGB([46, 66, 82], [244, 250, 250], clamp(snowLum, 0, 1));
+                    if (snowLum > 0.78) {
+                      snowRGB = lerpRGB(snowRGB, [255, 255, 252], clamp((snowLum - 0.78) * 2.4, 0, 1));
+                    }
+                    if (beamSweep > 0.25) {
+                      snowRGB = lerpRGB(snowRGB, [255, 245, 200], clamp((beamSweep - 0.25) * 0.35 * driftFade, 0, 0.30));
+                    }
+
+                    let finalRGB = snowRGB;
+                    let ch;
+                    if (ringGlow > 0.22) {
+                      finalRGB = lerpRGB(snowRGB, [254, 236, 152], clamp(ringGlow * 0.72, 0, 0.82));
+                      const ringChars = " .:-=~+*";
+                      ch = ringChars[Math.min(ringChars.length - 1, Math.floor(clamp(Math.max(snowLum, ringGlow), 0, 1) * ringChars.length))];
+                    } else {
+                      const snowChars = crystalGlint > 0 ? " .:-~*+✦" : " .:-~+*#";
+                      ch = snowChars[Math.min(snowChars.length - 1, Math.floor(clamp(snowLum, 0, 1) * (snowChars.length - 1)))];
+                    }
+
+                    const alpha = clamp(Math.max(driftFade * 0.96, ringGlow * 1.1), 0.12, 0.98);
+                    ctx.fillStyle = `rgba(${finalRGB[0]},${finalRGB[1]},${finalRGB[2]},${alpha.toFixed(2)})`;
+                    ctx.fillText(ch, pxScreen, pyScreen);
+
+                    if (state.bloom && ringGlow > 0.65) {
+                      glowCtx.fillStyle = `rgba(255, 236, 148, ${((ringGlow - 0.60) * 0.7).toFixed(2)})`;
+                      glowCtx.fillText(ch, pxScreen, pyScreen);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Helper: project 3D tree-local point to grid cell + depth
+        function projectLocal(lx, ly, lz) {
+          const wx = lx * cosR - lz * sinR;
+          const wz = lx * sinR + lz * cosR;
+          const relY = ly - camY;
+          const relZ = wz - camZ;
+
+          const zCam = relY * fwdY + relZ * fwdZ;
+          if (zCam <= 0.5) return null;
+          const yCam = relY * upY + relZ * upZ;
+          const xCam = wx;
+
+          const ndcX = xCam / zCam;
+          const ndcY = yCam / zCam;
+          const col = Math.round(((ndcX / (fov * aspect) + 1.0) * 0.5) * cols - 0.5);
+          const row = Math.round(((1.0 - ndcY / fov) * 0.5) * rows - 0.5);
+          if (col < 0 || col >= cols || row < 0 || row >= rows) return null;
+          const depth = Math.hypot(wx, relY, relZ);
+          return { col, row, depth, wx, wz };
+        }
+
+        // 6. Small Red Balls Hanging from Tree Branches (Z-buffered against tree surface)
+        for (let i = 0; i < ornaments.length; i++) {
+          const orn = ornaments[i];
+          const p = projectLocal(orn.x, orn.y, orn.z);
+          if (!p) continue;
+          const idx = p.row * cols + p.col;
+          if (p.depth - 0.26 <= zBuffer[idx]) {
+            zBuffer[idx] = p.depth - 0.26;
+            const nLen = Math.hypot(orn.x, orn.z) || 1;
+            const onx = (orn.x * cosR - orn.z * sinR) / nLen;
+            const onz = (orn.x * sinR + orn.z * cosR) / nLen;
+            const lit = clamp(onx * L_WORLD[0] + onz * L_WORLD[2], -1, 1);
+            const rotOrn = Math.max(0, onx * lrxW + onz * lrzW);
+
+            const pxScreen = offsetX + p.col * cellW;
+            const pyScreen = offsetY + p.row * cellH;
+
+            // Delicate golden hanger above red ball if unobstructed
+            if (p.row > 0) {
+              const hookIdx = (p.row - 1) * cols + p.col;
+              if (p.depth - 0.24 <= zBuffer[hookIdx]) {
+                ctx.fillStyle = lit > -0.2 ? "rgba(224, 198, 120, 0.78)" : "rgba(130, 112, 68, 0.65)";
+                ctx.fillText("'", pxScreen, offsetY + (p.row - 1) * cellH);
+              }
+            }
+
+            const totalLit = clamp(lit + rotOrn * 0.45, -1, 1);
+            const rgb =
+              totalLit > 0
+                ? lerpRGB([212, 26, 32], [255, 110, 96], totalLit)
+                : lerpRGB([118, 14, 18], [212, 26, 32], totalLit + 1);
+
+            const ch = orn.glyph;
+            ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+            ctx.fillText(ch, pxScreen, pyScreen);
+          }
+        }
+
+        // 7. Wrapped Rotating String Lights
+        for (let i = 0; i < fairyLights.length; i++) {
+          const flt = fairyLights[i];
+          const p = projectLocal(flt.x, flt.y, flt.z);
+          if (!p) continue;
+          const idx = p.row * cols + p.col;
+          if (p.depth - 0.26 <= zBuffer[idx]) {
+            const twinkle = 0.5 + 0.5 * Math.sin(elapsed * flt.speed + flt.phase);
+            const chase = 0.5 + 0.5 * Math.sin(flt.theta - elapsed * 2.6 + flt.y * 1.1);
+            const pulse = clamp(0.30 * twinkle + 0.70 * chase, 0, 1);
+            if (pulse < 0.18) continue;
+
+            const pxScreen = offsetX + p.col * cellW;
+            const pyScreen = offsetY + p.row * cellH;
+            const rgb = lerpRGB([190, 148, 56], [255, 248, 200], pulse);
+
+            ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.55 + 0.45 * pulse).toFixed(2)})`;
+            ctx.fillText(flt.glyph, pxScreen, pyScreen);
+
+            if (state.bloom && pulse > 0.78) {
+              glowCtx.fillStyle = `rgba(255, 232, 148, ${((pulse - 0.75) * 1.1).toFixed(2)})`;
+              glowCtx.fillText(flt.glyph, pxScreen, pyScreen);
+            }
+          }
+        }
+
+        // 8. Radiant Golden Star Topper
+        const starProj = projectLocal(0, TREE_TOP_Y + 0.18, 0);
+        if (starProj) {
+          const sx = offsetX + starProj.col * cellW;
+          const sy = offsetY + starProj.row * cellH;
+          const starPulse = 0.85 + 0.15 * Math.sin(elapsed * 3.4);
+
+          const halo = ctx.createRadialGradient(
+            sx + cellW * 0.5,
+            sy + cellH * 0.5,
+            1,
+            sx + cellW * 0.5,
+            sy + cellH * 0.5,
+            cellH * 2.2
+          );
+          halo.addColorStop(0, `rgba(255, 246, 185, ${(0.18 * starPulse).toFixed(2)})`);
+          halo.addColorStop(0.45, `rgba(255, 214, 98, ${(0.05 * starPulse).toFixed(2)})`);
+          halo.addColorStop(1, "rgba(255, 200, 80, 0)");
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(sx + cellW * 0.5, sy + cellH * 0.5, cellH * 2.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          const starOffsets = [
+            [0, 0, "★", "#fffbe2"],
+            [-1, 0, "-", "#ffd96b"],
+            [1, 0, "-", "#ffd96b"],
+            [0, -1, "|", "#ffe48a"],
+            [0, 1, "|", "#ffe48a"],
+            [-1, -1, "·", "#e8bf55"],
+            [1, -1, "·", "#e8bf55"],
+            [-1, 1, "·", "#e8bf55"],
+            [1, 1, "·", "#e8bf55"],
+          ];
+          for (const [dc, dr, ch, color] of starOffsets) {
+            const cxPos = offsetX + (starProj.col + dc) * cellW;
+            const cyPos = offsetY + (starProj.row + dr) * cellH;
+            ctx.fillStyle = color;
+            ctx.fillText(ch, cxPos, cyPos);
+            if (state.bloom) {
+              glowCtx.fillStyle = color;
+              glowCtx.fillText(ch, cxPos, cyPos);
+            }
+          }
+        }
+
+        // 9. Composite Minimal Soft Bloom Pass
+        if (state.bloom) {
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.globalCompositeOperation = "lighter";
+          ctx.filter = "blur(3.5px)";
+          ctx.globalAlpha = 0.14;
+          ctx.drawImage(glowCanvas, 0, 0, width, height);
+          ctx.restore();
+        }
+
+        requestAnimationFrame(render);
+      }
+
+      requestAnimationFrame(render);
+    })();
+  </script>
+</body>
+</html>
